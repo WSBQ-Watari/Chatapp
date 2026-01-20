@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>💬 Chat App</title>
+    <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+        }
+
+        .gradient-bg {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+
+        .gradient-purple-pink {
+            background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
+        }
+
+        .message-enter {
+            animation: slideIn 0.3s ease-out;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .pulse-ring {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+
+        .hover-scale {
+            transition: transform 0.2s;
+        }
+
+        .hover-scale:hover {
+            transform: scale(1.05);
+        }
+
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+
+<body class="bg-black">
+    <div id="app"></div>
+
+    <script>
+        const socket = io(window.location.origin);
+        let currentUser = null;
+        let selectedChat = null;
+        let users = [];
+        let messages = {};
+        let typingUsers = new Set();
+        let showReactions = null;
+
+        function init() {
+            const storedName = localStorage.getItem('chatUsername');
+            const username = storedName || prompt('🎉 Welcome! Enter your name:');
+            if (!username) return init();
+
+            localStorage.setItem('chatUsername', username);
+
+            const avatars = ['👨', '👩', '👱‍♀️', '🧑', '👩‍🦰', '👨‍🦱', '👩‍🦳', '🧔'];
+            currentUser = {
+                userId: Date.now().toString() + Math.random().toString(36).substr(2, 9),
+                name: username,
+                avatar: avatars[Math.floor(Math.random() * avatars.length)]
+            };
+
+            socket.emit('register', currentUser);
+            render();
+        }
+
+        socket.on('users-update', (userList) => {
+            users = userList.filter(u => u.userId !== currentUser.userId);
+            render();
+        });
+
+        socket.on('load-messages', (loadedMessages) => {
+            messages = loadedMessages;
+            render();
+        });
+
+        socket.on('receive-message', (data) => {
+            if (!messages[data.from]) messages[data.from] = [];
+            messages[data.from].push(data.message);
+
+            if (selectedChat === data.from) {
+                socket.emit('mark-read', { from: data.from });
+            }
+
+            playNotificationSound();
+            render();
+            scrollToBottom();
+        });
+
+        socket.on('message-sent', (data) => {
+            if (!messages[data.to]) messages[data.to] = [];
+            const existingMsg = messages[data.to].find(m => m.id === data.message.id);
+            if (!existingMsg) {
+                messages[data.to].push(data.message);
+            }
+            render();
+            scrollToBottom();
+        });
+
+        socket.on('user-typing', (data) => {
+            if (data.typing) {
+                typingUsers.add(data.from);
+            } else {
+                typingUsers.delete(data.from);
+            }
+            render();
+        });
+
+        socket.on('messages-read', (data) => {
+            if (messages[data.by]) {
+                messages[data.by] = messages[data.by].map(msg => ({ ...msg, read: true }));
+                render();
+            }
+        });
+
+        socket.on('reaction-added', (data) => {
+            const chatId = data.to === currentUser.userId ? data.from : data.to;
+            if (messages[chatId]) {
+                messages[chatId] = messages[chatId].map(msg => {
+                    if (msg.id === data.messageId) {
+                        const hasReaction = msg.reactions?.includes(data.reaction);
+                        return {
+                            ...msg,
+                            reactions: hasReaction
+                                ? msg.reactions.filter(r => r !== data.reaction)
+                                : [...(msg.reactions || []), data.reaction]
+                        };
+                    }
+                    return msg;
+                });
+                render();
+            }
+        });
+
+        function playNotificationSound() {
+            const audio = new Audio('data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAoUXrTp66hVFApGn+DyvmwhBTGH0fPTgjMGHm7A7+OZSA0PVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSAwPVrLo7qpXFAlFn+DyvmwhBTGH0fPTgjMGHm7A7+OZSA==');
+            audio.volume = 0.3;
+            audio.play().catch(() => { });
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const text = input.value.trim();
+            if (!text || !selectedChat) return;
+
+            socket.emit('send-message', {
+                to: selectedChat,
+                message: { text, type: 'text' }
+            });
+
+            input.value = '';
+            socket.emit('typing', { to: selectedChat, from: currentUser.userId, typing: false });
+        }
+
+        let typingTimeout;
+        function handleTyping(e) {
+            if (!selectedChat) return;
+
+            clearTimeout(typingTimeout);
+
+            if (e.target.value.length > 0) {
+                socket.emit('typing', { to: selectedChat, from: currentUser.userId, typing: true });
+                typingTimeout = setTimeout(() => {
+                    socket.emit('typing', { to: selectedChat, from: currentUser.userId, typing: false });
+                }, 1000);
+            } else {
+                socket.emit('typing', { to: selectedChat, from: currentUser.userId, typing: false });
+            }
+        }
+
+        function selectChat(userId) {
+            selectedChat = userId;
+            socket.emit('mark-read', { from: userId });
+            render();
+            setTimeout(scrollToBottom, 100);
+        }
+
+        function addReaction(messageId, reaction) {
+            if (!selectedChat) return;
+            socket.emit('add-reaction', {
+                to: selectedChat,
+                messageId: messageId,
+                reaction: reaction
+            });
+            showReactions = null;
+            render();
+        }
+
+        function sendMedia(type) {
+            if (!selectedChat) return;
+            const emoji = type === 'image' ? '📷' : type === 'video' ? '🎥' : '🎤';
+            const text = type === 'image' ? 'Photo' : type === 'video' ? 'Video' : 'Voice message';
+            socket.emit('send-message', {
+                to: selectedChat,
+                message: { text: `${emoji} ${text}`, type }
+            });
+        }
+
+        function scrollToBottom() {
+            const messagesDiv = document.getElementById('messages');
+            if (messagesDiv) {
+                messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            }
+        }
+
+        function formatTime(time) {
+            return time;
+        }
+
+        function getUnreadCount(userId) {
+            return messages[userId]?.filter(m => !m.read && m.sender === userId).length || 0;
+        }
+
+        function getLastMessage(userId) {
+            const msgs = messages[userId];
+            return msgs && msgs.length > 0 ? msgs[msgs.length - 1] : null;
+        }
+
+        function render() {
+            const app = document.getElementById('app');
+            const currentMessages = selectedChat ? (messages[selectedChat] || []) : [];
+            const selectedUser = users.find(u => u.userId === selectedChat);
+
+            app.innerHTML = `
+        <div class="h-screen flex overflow-hidden">
+          ${!selectedChat || window.innerWidth >= 768 ? `
+          <div class="w-full md:w-96 bg-zinc-900 border-r border-zinc-800 flex flex-col ${selectedChat && window.innerWidth < 768 ? 'hidden' : ''}">
+            <div class="p-4 border-b border-zinc-800 bg-gradient-to-r from-zinc-900 to-zinc-800">
+              <div class="flex items-center justify-between mb-4">
+                <h1 class="text-2xl font-bold text-white">Messages</h1>
+                <div class="flex items-center gap-2">
+                  <div class="w-2 h-2 bg-green-500 rounded-full pulse-ring"></div>
+                  <span class="text-xs text-zinc-400">Online</span>
+                </div>
+              </div>
+              <div class="bg-zinc-800 rounded-lg px-3 py-2 border border-zinc-700">
+                <p class="text-sm text-zinc-400">👤 <span class="text-purple-400 font-semibold">${currentUser.name}</span></p>
+              </div>
+            </div>
+            
+            <div class="flex-1 overflow-y-auto scrollbar-hide">
+              ${users.length === 0 ? `
+                <div class="p-8 text-center">
+                  <div class="w-20 h-20 mx-auto mb-4 rounded-full gradient-purple-pink flex items-center justify-center text-4xl">
+                    😴
+                  </div>
+                  <p class="text-white font-semibold mb-2">No users online</p>
+                  <p class="text-sm text-zinc-400">Share this URL with friends!</p>
+                  <div class="mt-4 bg-zinc-800 rounded-lg p-3 text-xs text-zinc-400 break-all">
+                    ${window.location.href}
+                  </div>
+                </div>
+              ` : users.map(user => {
+                const unread = getUnreadCount(user.userId);
+                const lastMsg = getLastMessage(user.userId);
+                return `
+                  <div onclick="selectChat('${user.userId}')" 
+                       class="p-4 border-b border-zinc-800 cursor-pointer hover:bg-zinc-800 transition-all hover-scale ${selectedChat === user.userId ? 'bg-zinc-800 border-l-4 border-purple-500' : ''}">
+                    <div class="flex items-center gap-3">
+                      <div class="relative flex-shrink-0">
+                        <div class="w-14 h-14 rounded-full gradient-purple-pink flex items-center justify-center text-2xl shadow-lg">
+                          ${user.avatar}
+                        </div>
+                        ${user.online ? '<div class="absolute bottom-0 right-0 w-4 h-4 bg-green-500 rounded-full border-2 border-zinc-900"></div>' : ''}
+                      </div>
+                      <div class="flex-1 min-w-0">
+                        <div class="flex items-center justify-between mb-1">
+                          <h3 class="font-semibold text-white truncate">${user.name}</h3>
+                        </div>
+                        <p class="text-sm truncate ${unread ? 'text-white font-medium' : 'text-zinc-400'}">
+                          ${typingUsers.has(user.userId) ? '<span class="text-purple-400">Typing...</span>' : (lastMsg?.text || 'Start chatting')}
+                        </p>
+                      </div>
+                      ${unread > 0 ? `
+                        <div class="w-6 h-6 gradient-purple-pink rounded-full flex items-center justify-center flex-shrink-0 shadow-lg">
+                          <span class="text-xs text-white font-bold">${unread}</span>
+                        </div>
+                      ` : ''}
+                    </div>
+                  </div>
+                `;
+            }).join('')}
+            </div>
+          </div>
+          ` : ''}
+
+          ${selectedChat ? `
+          <div class="flex-1 flex flex-col bg-black">
+            <div class="p-4 border-b border-zinc-800 bg-zinc-900 flex items-center gap-4 shadow-lg">
+              <button onclick="selectedChat = null; render();" class="md:hidden text-white hover:text-purple-400 transition-colors">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+                </svg>
+              </button>
+              <div class="flex items-center gap-3 flex-1">
+                <div class="relative">
+                  <div class="w-12 h-12 rounded-full gradient-purple-pink flex items-center justify-center text-2xl shadow-lg">
+                    ${selectedUser?.avatar}
+                  </div>
+                  ${selectedUser?.online ? '<div class="absolute bottom-0 right-0 w-3.5 h-3.5 bg-green-500 rounded-full border-2 border-zinc-900"></div>' : ''}
+                </div>
+                <div>
+                  <h2 class="font-semibold text-white text-lg">${selectedUser?.name}</h2>
+                  <p class="text-xs ${typingUsers.has(selectedChat) ? 'text-purple-400' : 'text-zinc-400'}">
+                    ${typingUsers.has(selectedChat) ? 'Typing...' : (selectedUser?.online ? 'Active now' : 'Offline')}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div id="messages" class="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-hide bg-gradient-to-b from-black to-zinc-950">
+              ${currentMessages.length === 0 ? `
+                <div class="flex items-center justify-center h-full">
+                  <div class="text-center">
+                    <div class="w-24 h-24 mx-auto mb-4 rounded-full gradient-purple-pink flex items-center justify-center text-5xl">
+                      👋
+                    </div>
+                    <p class="text-white font-semibold mb-2">Say hi to ${selectedUser?.name}!</p>
+                    <p class="text-sm text-zinc-400">Start your conversation</p>
+                  </div>
+                </div>
+              ` : currentMessages.map(msg => `
+                <div class="flex ${msg.sender === currentUser.userId ? 'justify-end' : 'justify-start'} message-enter">
+                  <div class="relative max-w-md">
+                    <div ondblclick="showReactions = ${msg.id}; render();"
+                         class="px-4 py-2.5 rounded-2xl shadow-lg ${msg.sender === currentUser.userId
+                    ? 'gradient-purple-pink text-white rounded-br-sm'
+                    : 'bg-zinc-800 text-white rounded-bl-sm border border-zinc-700'
+                } cursor-pointer hover-scale">
+                      <p class="text-sm break-words">${msg.text}</p>
+                      ${msg.reactions?.length > 0 ? `
+                        <div class="flex gap-1 mt-2 flex-wrap">
+                          ${msg.reactions.map(r => `<span class="text-base bg-zinc-900 rounded-full px-2 py-0.5">${r}</span>`).join('')}
+                        </div>
+                      ` : ''}
+                    </div>
+                    <div class="flex items-center gap-2 mt-1 ${msg.sender === currentUser.userId ? 'justify-end' : ''}">
+                      <span class="text-xs text-zinc-500">${msg.time}</span>
+                      ${msg.sender === currentUser.userId ? `<span class="text-xs ${msg.read ? 'text-blue-400' : 'text-zinc-500'}">${msg.read ? '✓✓' : '✓'}</span>` : ''}
+                    </div>
+                    
+                    ${showReactions === msg.id ? `
+                      <div class="absolute -top-14 left-1/2 -translate-x-1/2 bg-zinc-800 rounded-full px-3 py-2 flex gap-2 shadow-2xl border border-zinc-700 z-10" style="animation: slideIn 0.2s ease-out;">
+                        ${['❤️', '😂', '😮', '😢', '🙏', '👍'].map(r => `
+                          <button onclick="addReaction(${msg.id}, '${r}')" class="hover:scale-125 transition-transform text-2xl">
+                            ${r}
+                          </button>
+                        `).join('')}
+                      </div>
+                    ` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="p-4 border-t border-zinc-800 bg-zinc-900 shadow-lg">
+              <div class="flex items-center gap-3">
+                <button onclick="sendMedia('image')" class="text-purple-400 hover:text-purple-300 transition-all hover:scale-110 p-2 rounded-full hover:bg-zinc-800">
+                  <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                  </svg>
+                </button>
+                <button onclick="sendMedia('video')" class="text-purple-400 hover:text-purple-300 transition-all hover:scale-110 p-2 rounded-full hover:bg-zinc-800">
+                  <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                  </svg>
+                </button>
+                <button onclick="sendMedia('voice')" class="text-purple-400 hover:text-purple-300 transition-all hover:scale-110 p-2 rounded-full hover:bg-zinc-800">
+                  <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+                  </svg>
+                </button>
+                
+                <input 
+                  type="text" 
+                  id="messageInput"
+                  oninput="handleTyping(event)"
+                  onkeypress="if(event.key==='Enter') sendMessage()"
+                  placeholder="Message..."
+                  autocomplete="off"
+                  class="flex-1 bg-zinc-800 text-white rounded-full px-5 py-3 outline-none focus:ring-2 focus:ring-purple-500 transition-all border border-zinc-700"
+                />
+                
+                <button onclick="sendMessage()" class="gradient-purple-pink text-white p-3 rounded-full hover:opacity-90 transition-all shadow-lg hover:scale-105">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          ` : `
+          <div class="hidden md:flex flex-1 items-center justify-center bg-black">
+            <div class="text-center">
+              <div class="w-32 h-32 mx-auto mb-6 rounded-full gradient-purple-pink flex items-center justify-center text-6xl shadow-2xl">
+                💬
+              </div>
+              <h2 class="text-3xl font-bold text-white mb-2">Your Messages</h2>
+              <p class="text-zinc-400 text-lg">Select a chat to start messaging</p>
+            </div>
+          </div>
+          `}
+        </div>
+      `;
+
+            if (selectedChat) {
+                const input = document.getElementById('messageInput');
+                if (input) input.focus();
+            }
+        }
+
+        window.onclick = function (event) {
+            if (showReactions !== null && !event.target.closest('.relative')) {
+                showReactions = null;
+                render();
+            }
+        };
+
+        init();
+    </script>
+</body>
+
+</html>
